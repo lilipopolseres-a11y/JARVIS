@@ -1,0 +1,1001 @@
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Taller Stark</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#04101f;color:#d8f6ff;font:15px system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#inici{position:fixed;inset:0;z-index:3;display:grid;place-content:center;gap:14px;text-align:center;padding:24px;background:#04101f}
+h1{margin:0;font-weight:300;font-size:40px}
+p{margin:0;max-width:520px}
+button{background:#38d9ff;color:#04101f;border:0;border-radius:6px;padding:11px 18px;font:inherit;cursor:pointer}
+#b{justify-self:center}
+#estats{position:fixed;left:10px;top:10px;background:#04101fcc;padding:8px 12px;border-radius:8px;line-height:1.5}
+#baix{position:fixed;left:10px;right:10px;bottom:10px;max-width:640px;margin:auto;display:grid;gap:8px}
+#resposta,#sentit{background:#04101fdd;border-radius:8px;padding:8px 12px;text-align:center;max-height:30vh;overflow:auto}
+#resposta{font-size:18px}
+#sentit{color:#8fb8c8;font-size:14px}
+#resposta:empty,#sentit:empty{display:none}
+form{display:flex;gap:8px}
+input{flex:1;min-width:0;background:#04101fdd;color:inherit;border:1px solid #38d9ff;border-radius:6px;padding:10px;font:inherit}
+#mic.on{background:#ffc857;color:#04101f}
+canvas{touch-action:none}
+#inici p{justify-self:center}
+#inici::before{content:"";justify-self:center;width:96px;height:96px;border-radius:50%;background:radial-gradient(circle,#fff 0 14%,#38d9ff 26%,#04101f 38% 52%,#38d9ff 55% 58%,#04101f 61%),#04101f;box-shadow:0 0 40px #38d9ff88}
+button:focus-visible,input:focus-visible{outline:3px solid #ffc857;outline-offset:2px}
+button:disabled{opacity:.5}
+#estats,#resposta,#sentit,input{background:#031426cc;border:1px solid #38d9ff77;border-radius:2px;box-shadow:0 0 18px #38d9ff44,inset 0 0 18px #38d9ff22;font-family:Orbitron,system-ui,sans-serif}
+#estats{font-size:11px;clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%)}
+#resposta{font-size:15px;line-height:1.6}
+h1,button{font-family:Orbitron,system-ui,sans-serif}
+h1{text-shadow:0 0 24px #38d9ff}
+button{background:linear-gradient(135deg,#8ff0ff,#38d9ff);border-radius:2px;box-shadow:0 0 16px #38d9ff88;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px)}
+#inici{background:radial-gradient(circle at 50% 40%,#0b3157,#04101f 65%)}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="inici">
+  <h1>Taller Stark</h1>
+  <p>La primera cara que vegi serà la del propietari. Toca una cara per posar-li nom. Amb les mans pots moure objectes, pintar, petar bombolles i fer un trencaclosques. Digues «Jarvis, ajuda» per saber què pots demanar.</p>
+  <button id="b">Encén la càmera i el micròfon</button>
+  <p id="estat"></p>
+</div>
+<div id="estats"></div>
+<div id="baix">
+  <div id="sentit"></div>
+  <div id="resposta" aria-live="polite"></div>
+  <form id="f"><button type="button" id="mic">🎤 Parla</button><button type="button" id="clau" aria-label="Activa la IA" title="Activa la IA">🧠</button><input id="o" placeholder="o escriu una ordre" autocomplete="off"><button>Envia</button></form>
+</div>
+<video id="v" playsinline muted hidden></video>
+<script type="module">
+const $=id=>document.getElementById(id);
+const c=$('c'),x=c.getContext('2d',{alpha:false}),v=$('v');
+let ultimaMa=0,qualitat=false,fps=0,quadres=0,marcaFps=0;
+const sensOmbres=()=>Object.defineProperty(x,'shadowBlur',{configurable:true,get:()=>0,set:()=>{}});
+sensOmbres();
+let W,H,ac,tts,rec,ma,mans=[],ultimFrame=-1;
+const mida=()=>{const d=1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;x.setTransform(d,0,0,d,0,0);};
+addEventListener('resize',mida);mida();
+const desat=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const desa=(k,val)=>{try{localStorage.setItem(k,JSON.stringify(val))}catch{}};
+
+/* ---------- parlar ---------- */
+let veu=null,locucio=null,font=null,parlant=0,silenci=false,despert=0,obreDespres=false,darrera='';
+function triaVeu(){
+  const punts=q=>(/natural|neural|online/i.test(q.name)?4:0)+(/google/i.test(q.name)?2:0);
+  veu=(window.speechSynthesis?.getVoices()||[]).filter(q=>/^ca([-_]|$)/i.test(q.lang)).sort((a,b)=>punts(b)-punts(a))[0]||null;
+}
+triaVeu();window.speechSynthesis?.addEventListener('voiceschanged',triaVeu);
+function calla(){window.speechSynthesis?.cancel();try{font?.stop()}catch{}parlant=0;}
+function acabat(){parlant=Date.now()+400;if(obreDespres){obreDespres=false;despert=Date.now()+9000;}}
+function diu(m,espera=false){
+  darrera=m;$('resposta').textContent=m;calla();
+  if(espera){obreDespres=true;despert=0;}
+  if(silenci)return acabat();
+  parlant=Date.now()+m.length*100+1500;
+  if(veu){
+    const f=locucio=new SpeechSynthesisUtterance(m);f.voice=veu;f.lang=veu.lang;
+    f.onend=()=>{if(locucio===f)acabat();};
+    f.onerror=e=>{if(locucio===f&&!/interrupted|canceled/.test(e.error)){veu=null;diu(m,espera);}};
+    return speechSynthesis.speak(f);
+  }
+  // sense veu catalana al navegador: veu sintètica de la pàgina
+  const wav=ac&&tts?.speak(m,{pitch:42,speed:140,wordgap:1,rawdata:'arraybuffer'});
+  if(!wav)return acabat();
+  ac.decodeAudioData(wav,buf=>{if(darrera!==m)return;const s=font=ac.createBufferSource();s.buffer=buf;s.connect(ac.destination);s.onended=()=>{if(font===s)acabat();};parlant=Date.now()+buf.duration*1000+600;s.start();});
+}
+async function carregaVeu(){
+  const base='https://cdn.jsdelivr.net/npm/mespeak@2.0.2/';
+  const txt=async f=>{const r=await fetch(base+f);if(!r.ok)throw Error(f);return r.text();};
+  const [motor,api,cfg,ca]=await Promise.all(['src/ESpeak.js','src/index.js','src/mespeak_config.json','voices/ca.json'].map(txt));
+  const modul=(src,req)=>{const m={exports:{}};new Function('module','exports','require',src)(m,m.exports,req);return m.exports;};
+  const E=modul(motor),me=modul(api,()=>E);
+  me.loadConfig(JSON.parse(cfg));me.loadVoice(JSON.parse(ca));
+  return me;
+}
+
+/* ---------- cares ---------- */
+let gent=desat('gent',[]),cares=[],ocupat=false,candidat=0,esperaNom=null,aprenent=null;
+const saludats={};
+const distancia=(a,b)=>Math.sqrt(a.reduce((s,q,i)=>s+(q-b[i])**2,0));
+const propera=(p,d)=>Math.min(...p.d.map(m=>distancia(d,m)));
+const nomVisible=p=>p.nom==='Amo'?'senyor':p.nom;
+async function carregaCares(){
+  const base='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/';
+  const f=await import(base+'dist/face-api.esm.js');
+  await Promise.all([f.nets.tinyFaceDetector,f.nets.faceLandmark68Net,f.nets.faceRecognitionNet,f.nets.faceExpressionNet].map(n=>n.loadFromUri(base+'model')));
+  return f;
+}
+async function reconeix(){
+  if(ocupat||!rec||!v.videoWidth)return;ocupat=true;
+  try{
+    const r=await rec.detectAllFaces(v,new rec.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:.5})).withFaceLandmarks().withFaceExpressions().withFaceDescriptors();
+    const ara=Date.now();
+    const noves=r.map(f=>{const q=f.detection.box;return{anim:Object.entries(f.expressions).sort((a,b)=>b[1]-a[1])[0][0],bx:q.x,by:q.y,bw:q.width,bh:q.height,d:Array.from(f.descriptor),p:null,vist:ara,des:ara};});
+    // cada persona només pot ser una cara: primer les coincidències més clares
+    const parelles=[];
+    noves.forEach(n=>gent.forEach(p=>{const k=propera(p,n.d);if(k<.48)parelles.push({n,p,k});}));
+    const usades=new Set();
+    for(const {n,p} of parelles.sort((a,b)=>a.k-b.k))if(!n.p&&!usades.has(p)){n.p=p;usades.add(p);}
+    // continuïtat: la mateixa cara al mateix lloc conserva el nom uns segons
+    for(const n of noves){
+      const a=cares.find(a=>Math.hypot(a.bx-n.bx,a.by-n.by)<n.bw*.6);
+      if(!a)continue;
+      n.des=a.des;
+      if(!n.p&&a.p&&gent.includes(a.p)&&!usades.has(a.p)&&ara-a.confirmat<3000&&propera(a.p,n.d)<.58){n.p=a.p;n.confirmat=a.confirmat;usades.add(a.p);}
+    }
+    noves.forEach(n=>n.confirmat??=ara);
+    cares=noves.sort((a,b)=>b.bx-a.bx); // d'esquerra a dreta tal com es veu al mirall
+    aprendre(ara);
+    if(guardia&&ara-avisat>30000&&cares.some(q=>!q.p&&ara-q.des>2000)){avisat=ara;so(1200,400,.6);diu('Atenció: hi ha una persona desconeguda.');}
+    // la primera cara és el propietari
+    if(!gent.length&&cares.length){
+      if(++candidat>=3){
+        const g=cares.reduce((a,b)=>b.bw>a.bw?b:a);
+        g.p={nom:'Amo',amo:true,d:[g.d]};gent.push(g.p);desa('gent',gent);saludats.Amo=ara;
+        aprenent={p:g.p,fins:ara+8000};esperaNom={cara:g,fins:ara+20000};
+        diu('Propietari registrat. Com es diu?',true);
+      }
+    }else candidat=0;
+    for(const q of cares)if(q.p){
+      const n=q.p.nom;
+      if(ara-(saludats[n]||0)>120000&&ara>parlant&&!esperaNom)diu((q.p.amo?'Benvingut, ':'Hola, ')+nomVisible(q.p)+'.');
+      saludats[n]=ara;
+    }
+  }catch(e){console.warn('cares',e);}
+  ocupat=false;
+}
+// després de registrar algú, guarda més mostres de la seva cara
+function aprendre(ara){
+  if(!aprenent||ara>aprenent.fins)return;
+  const q=cares.find(q=>q.p===aprenent.p);
+  if(q&&aprenent.p.d.length<10&&propera(aprenent.p,q.d)>.2){aprenent.p.d.push(q.d);desa('gent',gent);}
+}
+const majuscula=n=>n.trim().replace(/(^|[\s-])(\p{L})/gu,(m,a,b)=>a+b.toUpperCase()).slice(0,20);
+function posaNom(cara,nom){
+  if(!cara)return diu('No veig aquesta cara. Miri a la càmera i torni-ho a provar.');
+  nom=majuscula(nom.replace(/[.,!?]/g,''));
+  if(!nom)return;
+  if(gent.some(p=>p!==cara.p&&p.nom.toLowerCase()===nom.toLowerCase()))return diu('Ja hi ha algú registrat amb aquest nom.');
+  if(cara.p)cara.p.nom=nom;else{cara.p={nom,amo:!gent.length,d:[cara.d]};gent.push(cara.p);}
+  esperaNom=null;saludats[nom]=Date.now();aprenent={p:cara.p,fins:Date.now()+8000};desa('gent',gent);
+  diu(cara.p.amo?`Encantat, ${nom}. És el propietari.`:`Registrat: ${nom}.`);
+}
+const visibles=()=>cares.filter(q=>Date.now()-q.vist<2000);
+
+/* ---------- ordres ---------- */
+const nums={u:1,un:1,una:1,primer:1,dos:2,dues:2,segon:2,tres:3,tercer:3,quatre:4,cinc:5,sis:6,set:7,vuit:8,nou:9,deu:10,quinze:15,vint:20,trenta:30};
+const numero=t=>+t||nums[t];
+let notes=desat('notes',[]),temporitzadors=desat('temps',[]),foto=0;
+const desaTemps=()=>desa('temps',temporitzadors);
+const rellotge=ms=>{const s=Math.max(0,Math.ceil(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+setInterval(()=>{const n=temporitzadors.length;temporitzadors=temporitzadors.filter(q=>q>Date.now());if(n>temporitzadors.length){desaTemps();so(900,900,1);diu('El temporitzador ha acabat.');}},500);
+function temps(){
+  diu('Consultant el temps.');
+  if(!navigator.geolocation)return diu('No puc saber on som.');
+  navigator.geolocation.getCurrentPosition(async p=>{
+    try{
+      const j=await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.coords.latitude}&longitude=${p.coords.longitude}&current=temperature_2m,wind_speed_10m`)).json();
+      diu(`Fa ${Math.round(j.current.temperature_2m)} graus, amb vent de ${Math.round(j.current.wind_speed_10m)} quilòmetres per hora.`);
+    }catch{diu('No he pogut consultar el temps.');}
+  },()=>diu('Necessito permís d’ubicació.'));
+}
+async function cerca(q){
+  diu('Ho busco.');
+  try{
+    const api='https://ca.wikipedia.org/w/api.php?origin=*&format=json&action=query&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exsentences=2&gsrsearch=';
+    const j=await (await fetch(api+encodeURIComponent(q))).json();
+    const p=Object.values(j.query?.pages||{})[0];
+    if(!p?.extract)return diu('No he trobat res sobre '+q+'.');
+    diu('Segons la Viquipèdia: '+p.extract.replace(/\([^()]*\)|\[[^\]]*\]/g,'').slice(0,320));
+  }catch{diu('No puc connectar amb la Viquipèdia.');}
+}
+let crono=0,filtre='',guardia=false,avisat=0,gravadora=null,diana=null,vGest=0,vFet=false;
+const FILTRES={nit:'grayscale(1) brightness(1.6) sepia(1) hue-rotate(60deg) saturate(4)',termica:'grayscale(1) contrast(1.6) sepia(1) saturate(8) hue-rotate(-50deg)',planol:'grayscale(1) invert(1) sepia(1) hue-rotate(170deg) saturate(4) brightness(.8)'};
+function baixa(blob,ext){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`taller-stark-${Date.now()}.${ext}`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);}
+function grava(){
+  if(gravadora)return diu('Ja estic gravant.');
+  if(!window.MediaRecorder||!c.captureStream)return diu('Aquest navegador no permet gravar.');
+  const trossos=[],g=gravadora=new MediaRecorder(c.captureStream(30));
+  g.ondataavailable=e=>trossos.push(e.data);
+  g.onstop=()=>baixa(new Blob(trossos,{type:g.mimeType}),g.mimeType.includes('mp4')?'mp4':'webm');
+  g.start();diu('Gravant imatge, sense so.');
+}
+function atura(){if(!gravadora)return diu('No estic gravant.');gravadora.stop();gravadora=null;diu('Vídeo desat.');}
+function modeDiana(ara){
+  const nova=()=>({x:atzar(110,W-110),y:atzar(130,terra()-60)});
+  diana??={...nova(),fi:ara+30000};
+  const queda=diana.fi-ara;
+  x.textAlign='center';x.fillStyle='#fff';x.font='22px system-ui';
+  if(queda<=0){
+    if(!diana.acabat){diana.acabat=true;const rec_=desat('record',0);if(punts_>rec_)desa('record',punts_);diu(punts_>rec_?`Nou rècord: ${punts_} punts.`:`${punts_} punts. El rècord és ${rec_}.`);}
+    x.fillText('Temps esgotat. Pessigui per tornar a jugar.',W/2,H/2);
+    if(punters.some(p=>p.premut)){diana=null;punts_=0;}return;
+  }
+  x.fillText(Math.ceil(queda/1000)+' s',W/2,84);
+  [[36,'#38d9ff'],[26,'#04101f'],[16,'#ffc857'],[6,'#fff']].forEach(([r,col])=>cercle(diana.x,diana.y,r,col));
+  if(punters.some(p=>Math.hypot(p.ix-diana.x,p.iy-diana.y)<42&&(!p.ratoli||p.pinca))){punts_++;espurna(diana.x,diana.y,'#ffc857',24,6);so(700,1400,.1);Object.assign(diana,nova());}
+}
+
+/* ---------- IA integrada a Chrome: sense clau ni servidor ---------- */
+let clau=false,sessio=null,aCa=null,aEs=null,pensant=false;
+const IDIOMA={expectedInputs:[{type:'text',languages:['es']}],expectedOutputs:[{type:'text',languages:['es']}]};
+async function connectaIA(){
+  if(pensant)return;
+  if(!('LanguageModel' in self))return diu('Aquest navegador no té IA integrada. Cal un Chrome d’ordinador actualitzat.');
+  pensant=true;
+  try{
+    // els traductors es demanen dins del mateix clic
+    const trad=(a,b)=>self.Translator?Translator.create({sourceLanguage:a,targetLanguage:b}).catch(()=>null):null;
+    const pTrad=Promise.all([trad('es','ca'),trad('ca','es')]);
+    const pSessio=LanguageModel.create({...IDIOMA,
+      initialPrompts:[{role:'system',content:'Eres Jarvis, el asistente de una pantalla con cámara. Eres una IA. Responde en español, en texto plano y en tres frases como máximo.'}],
+      monitor:m=>m.addEventListener('downloadprogress',e=>$('sentit').textContent=`Descarregant la IA: ${Math.round(e.loaded*100)} %`)});
+    diu('Preparant la intel·ligència artificial. La primera vegada pot trigar força.');
+    sessio=await pSessio;[aCa,aEs]=await pTrad;clau=true;
+    diu(aCa?'Intel·ligència artificial activada.':'Intel·ligència artificial activada. Respondrà en castellà.');
+  }catch(e){console.warn('IA',e);diu('Chrome no ha pogut activar la IA: '+e.message);}
+  finally{pensant=false;}
+}
+async function ia(text){
+  if(pensant)return diu('Encara estic pensant.');
+  pensant=true;diu('Un moment.');
+  try{
+    const pregunta=aEs?await aEs.translate(text):text;
+    let t=(await sessio.prompt(pregunta,{signal:AbortSignal.timeout(60000)})).replace(/[*#_`]/g,'').trim();
+    if(aCa&&t)t=await aCa.translate(t);
+    diu(t||'No he obtingut resposta.');
+  }catch(e){console.warn('IA',e);diu('La IA ha fallat: '+e.message);}
+  finally{pensant=false;}
+}
+
+const ACUDITS=['Per què els ocells volen cap al sud? Perquè caminant trigarien massa.','Què li diu un zero a un vuit? Quin cinturó més bonic.','Quin és el cafè més perillós del món? L’ex-pres-so.'];
+let serp=null,ppt=null;
+function modeSerp(k){
+  serp??={x:W/2,y:H/2,a:0,cos:[],llarg:25,poma:{x:W*.3,y:H*.4},fi:false};
+  const s=serp,p=punters[0];
+  if(!s.fi&&p){
+    let d=Math.atan2(p.iy-s.y,p.ix-s.x)-s.a;d=Math.atan2(Math.sin(d),Math.cos(d));s.a+=Math.max(-.12*k,Math.min(.12*k,d));
+    s.x=(s.x+Math.cos(s.a)*4*k+W)%W;s.y=(s.y+Math.sin(s.a)*4*k+terra())%terra();
+    s.cos.push([s.x,s.y]);while(s.cos.length>s.llarg)s.cos.shift();
+    if(Math.hypot(s.x-s.poma.x,s.y-s.poma.y)<28){punts_++;s.llarg+=10;so(600,1200,.1);s.poma={x:atzar(110,W-110),y:atzar(110,terra()-50)};}
+    if(s.cos.slice(0,-25).some(q=>Math.hypot(q[0]-s.x,q[1]-s.y)<10)){s.fi=true;diu(`Ha xocat. ${punts_} pomes.`);}
+  }else if(s.fi&&punters.some(p=>p.premut)){serp=null;punts_=0;return;}
+  s.cos.forEach(q=>cercle(q[0],q[1],9,'#7dffb0'));cercle(s.x,s.y,12,'#fff');cercle(s.poma.x,s.poma.y,13,'#ff4d4d');
+  if(s.fi||!p){x.fillStyle='#fff';x.textAlign='center';x.fillText(s.fi?'Pessigui per tornar a jugar.':'Guiï la serp amb l’índex.',W/2,H/2);}
+}
+function modePPT(ara){
+  ppt??={fi:ara+3500,text:'',jo:0,tu:0};
+  const q=ppt.fi-ara;
+  if(q<=0){
+    const l=punters.find(p=>!p.ratoli)?.l;
+    if(l){
+      const d=(a,b)=>Math.hypot(l[a].x-l[b].x,l[a].y-l[b].y),n=[[8,6],[12,10],[16,14],[20,18]].filter(([a,b])=>d(a,0)>d(b,0)*1.1).length;
+      const tu=n<2?0:n===2?2:1,jo=Math.floor(Math.random()*3),res=(tu-jo+3)%3,N=['pedra','paper','tisores'];
+      if(res===1)ppt.tu++;if(res===2)ppt.jo++;
+      ppt.text=`Vostè: ${N[tu]}. Jo: ${N[jo]}. ${['Empat','Guanya vostè','Guanyo jo'][res]}.`;diu(ppt.text);
+    }else ppt.text='No veig cap mà.';
+    ppt.fi=ara+6000;
+  }
+  x.textAlign='center';x.fillStyle='#fff';x.font='22px system-ui';x.fillText(`Vostè ${ppt.tu} - ${ppt.jo} Jarvis`,W/2,84);x.fillText(ppt.text,W/2,120);
+  if(q>0&&q<3000){x.font='110px system-ui';x.fillText(Math.ceil(q/1000),W/2,H/2);}
+}
+
+/* ---------- webs i Claude ---------- */
+const WEBS={youtube:'https://www.youtube.com',google:'https://www.google.com',gmail:'https://mail.google.com',correu:'https://mail.google.com',maps:'https://maps.google.com',mapes:'https://maps.google.com',drive:'https://drive.google.com',calendari:'https://calendar.google.com',traductor:'https://translate.google.com',whatsapp:'https://web.whatsapp.com',spotify:'https://open.spotify.com',netflix:'https://www.netflix.com',viquipèdia:'https://ca.wikipedia.org',claude:'https://claude.ai/new'};
+let finestres=[];
+function obreWeb(url,nom){
+  const w=window.open(url,'_blank');
+  if(w){w.opener=null;finestres.push(w);return diu('Obrint '+nom+'.');}
+  $('obrir')?.remove();
+  const b=document.createElement('button');b.id='obrir';b.textContent='Obrir '+nom+' (Retorn)';
+  b.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;font-size:22px;padding:22px 34px';
+  b.onclick=()=>{b.remove();const n=window.open(url,'_blank');if(n){n.opener=null;finestres.push(n);}};
+  document.body.append(b);b.focus();setTimeout(()=>b.remove(),20000);
+  diu('Premi Retorn o el botó per obrir '+nom+'.');
+}
+function ordreWeb(o){
+  o=o.replace(/(^|\s)(claud|clod|cloud|clo|clou|clot|clau|klaus|claude ai)(?=\s|$)/g,'$1claude').replace(/^(obre|obrir|obri) (el|en|al) claude$/,'$1 claude');
+  let m;const q=encodeURIComponent;
+  if(m=o.match(/^(?:pregunta(?: a)?|digues a|demana a) (?:claude|claud|clod|cloud) (?:que )?(.+)/)){obreWeb('https://claude.ai/new?q='+q(m[1]),'Claude');return true;}
+  const n_=o.replace(/\b(you ?tube|iutub|yutub|yt)\b/g,'youtube').replace(/\b(gugle|gugol|gúgol)\b/g,'google');
+  const V="(?:busca(?:r|'m|’m|me)?|cerca(?:r|'m|’m)?|posa(?:'m|’m)?)",P="(?:a|al|en|per|pel|de|del)",S='(youtube|google|maps|mapes|spotify)';
+  let lloc,que;
+  if(m=n_.match(new RegExp(`^${V} ${P} (?:el )?${S} (.+)`)))[,lloc,que]=m;
+  else if(m=n_.match(new RegExp(`^${V} (.+) ${P} (?:el )?${S}$`)))[,que,lloc]=m;
+  else if(m=n_.match(new RegExp(`^${S} (.+)`)))[,lloc,que]=m;
+  if(lloc){
+    const base={youtube:'https://www.youtube.com/results?search_query=',google:'https://www.google.com/search?q=',maps:'https://www.google.com/maps/search/',mapes:'https://www.google.com/maps/search/',spotify:'https://open.spotify.com/search/'};
+    obreWeb(base[lloc]+q(que),lloc);return true;
+  }
+  if(m=o.match(/^(?:obre|obrir|obri|ves a) (?:el |la |l'|l’)?(.+)/)){
+    const n=m[1].replace(/ punt /g,'.');
+    if(WEBS[n]){obreWeb(WEBS[n],n);return true;}
+    if(/^[a-z0-9.-]+\.(com|cat|es|org|net|ai|io)$/.test(n)){obreWeb('https://'+n,n);return true;}
+  }
+  if(/^tanca (la |les )?(pestany|finestr|web)/.test(o)){finestres.forEach(w=>w.close());finestres=[];diu('Pestanyes tancades.');return true;}
+  return false;
+}
+
+/* ---------- circuits, billar, hoquei ---------- */
+let circ=null,bill=null,hoq=null,nivell=1;
+const REPTES=[['Encengui una bombeta',(c,I,l)=>l>.1],['Tres bombetes en paral·lel, totes enceses',(c,I,l)=>c.paral&&c.n===3&&l>.1],['Bombetes enceses amb menys de 50 mA',(c,I,l)=>l>.02&&I<.05],['Faci saltar el fusible',c=>c.fos]];
+const taula=()=>{const w=Math.min(W*.92,(terra()-190)*2,900),h=w/2;return{x:(W-w)/2,y:130+Math.max(0,(terra()-130-h)/2),w,h};};
+const text=(t,px,py,mida=18,col='#fff')=>{x.fillStyle=col;x.textAlign='center';x.font=mida+'px system-ui';x.fillText(t,px,py);};
+function boto(t,px,py,w,f){
+  x.fillStyle='#062038';x.fillRect(px,py,w,40);x.strokeStyle='#38d9ff';x.lineWidth=2;x.strokeRect(px,py,w,40);text(t,px+w/2,py+25,14);
+  if(punters.some(p=>p.premut&&p.x>px&&p.x<px+w&&p.y>py&&p.y<py+40)){f();so(500,900,.1);}
+}
+function modeCircuit(t){
+  circ??={v:4.5,n:1,paral:false,tancat:false,res:0,curt:false,fase:0};
+  const c_=circ,T=taula(),R=30;
+  c_.repte??=0;if(c_.curt&&c_.tancat&&!c_.fos){c_.fos=true;so(900,50,.5);}
+  const rb=c_.paral?R/c_.n:R*c_.n,Rt=c_.curt?.5:rb+c_.res,I=c_.tancat&&!c_.fos?c_.v/Rt:0;
+  const Ib=c_.curt?0:c_.paral?I/c_.n:I,pot=Ib*Ib*R,llum=Math.min(1,pot/1.2);
+  const x1=T.x+40,x2=T.x+T.w-40,y1=T.y+50,y2=T.y+T.h-20;
+  x.fillStyle='#04101fdd';x.fillRect(T.x,T.y,T.w,T.h);x.strokeStyle=c_.curt&&I?'#ff4d4d':'#9fb4c2';x.lineWidth=4;x.strokeRect(x1,y1,x2-x1,y2-y1);
+  x.fillStyle='#04101f';x.fillRect(x1-14,(y1+y2)/2-30,28,60);x.fillStyle='#ffc857';x.fillRect(x1-18,(y1+y2)/2-12,36,6);x.fillRect(x1-9,(y1+y2)/2+8,18,6);
+  text(c_.v+' V',x1+40,(y1+y2)/2+5);
+  for(let i=0;i<c_.n;i++){
+    const bx=c_.paral?(x1+x2)/2+(i-(c_.n-1)/2)*90:x1+(x2-x1)*(i+1)/(c_.n+1),by=c_.paral?(y1+y2)/2:y1;
+    if(c_.paral){x.strokeStyle='#9fb4c2';x.beginPath();x.moveTo(bx,y1);x.lineTo(bx,y2);x.stroke();}
+    if(llum>.02)cercle(bx,by,24+30*llum,`rgba(255,210,90,${llum*.4})`);
+    cercle(bx,by,20,llum>.02?`rgb(255,${180+70*llum|0},${60+150*llum|0})`:'#33485a');
+  }
+  if(c_.res){x.fillStyle='#c79a63';x.fillRect(x2-14,(y1+y2)/2-28,28,56);text(c_.res+' Ω',x2-45,(y1+y2)/2+5);}
+  const sx=(x1+x2)/2;x.fillStyle='#04101f';x.fillRect(sx-30,y2-8,60,16);x.strokeStyle='#38d9ff';x.beginPath();x.moveTo(sx-30,y2);x.lineTo(sx+30,c_.tancat?y2:y2-30);x.stroke();
+  c_.fase=(c_.fase+Math.min(12,I*20))%40;
+  if(I)for(let px=x1+c_.fase;px<x2;px+=40){cercle(px,y2,4,'#7dffb0');cercle(x1+x2-px,y1,4,'#7dffb0');}
+  text(`Corrent: ${(I*1000).toFixed(0)} mA   Resistència: ${Rt.toFixed(1)} Ω   Potència per bombeta: ${pot.toFixed(2)} W`,W/2,T.y+22,14);
+  if(c_.fos)text('El fusible ha saltat per un curtcircuit. Tregui el curt i premi Obrir.',W/2,y1+40,16,'#ff4d4d');
+  if(!c_.tancat&&!c_.curt)c_.fos=false;
+  const rp=REPTES[c_.repte];
+  if(rp&&rp[1](c_,I,llum)){c_.repte++;so(600,1400,.4);diu(c_.repte<REPTES.length?'Repte superat!':'Ha superat tots els reptes!');}
+  text(rp?`Repte ${c_.repte+1}: ${rp[0]}`:'Tots els reptes superats',W/2,y2-22,16,'#ffc857');
+  const bw=Math.min(130,(W-20)/6-6),bx=(W-(bw+6)*6)/2;
+  [[c_.tancat?'Obrir':'Tancar',()=>c_.tancat=!c_.tancat],['Pila',()=>c_.v={1.5:4.5,4.5:9,9:1.5}[c_.v]],['Bombetes',()=>c_.n=c_.n%3+1],[c_.paral?'En sèrie':'En paral·lel',()=>c_.paral=!c_.paral],['Resistor',()=>c_.res={0:10,10:100,100:0}[c_.res]],[c_.curt?'Treure curt':'Curtcircuit',()=>c_.curt=!c_.curt]]
+    .forEach(([n,f],i)=>boto(n,bx+i*(bw+6),T.y+T.h+8,bw,f));
+}
+function xoc(a,b,ma,mb){
+  let ux=b.x-a.x,uy=b.y-a.y;const d=Math.hypot(ux,uy)||1,sol=a.r+b.r-d;if(sol<=0)return false;ux/=d;uy/=d;
+  const fa=mb/(ma+mb),fb=ma/(ma+mb);a.x-=ux*sol*fa;a.y-=uy*sol*fa;b.x+=ux*sol*fb;b.y+=uy*sol*fb;
+  const rel=(a.dx-b.dx)*ux+(a.dy-b.dy)*uy;if(rel>0){a.dx-=2*fa*rel*ux;a.dy-=2*fa*rel*uy;b.dx+=2*fb*rel*ux;b.dy+=2*fb*rel*uy;}
+  return true;
+}
+function modeBillar(k){
+  const T=taula(),R=T.w/48;
+  if(!bill||bill.w!==T.w){
+    const bola=(px,py,c)=>({x:T.x+T.w*px,y:T.y+T.h*py,dx:0,dy:0,r:R,c});
+    bill={w:T.w,tirs:0,apunta:null,boles:[bola(.25,.5,'#fff')]};
+    const col=['#ffc857','#3d7bff','#ff4d4d','#a45cff','#ff8a3d','#2fd27a'];let n=0;
+    for(let f=0;f<3;f++)for(let i=0;i<=f;i++)bill.boles.push({...bola(.68+f*.04,.5+(i-f/2)*.085,col[n]),n:++n});
+  }
+  const b=bill.boles,blanca=b[0],quiet=b.every(o=>Math.hypot(o.dx,o.dy)<.05);
+  x.fillStyle='#5a3418';x.fillRect(T.x-16,T.y-16,T.w+32,T.h+32);x.fillStyle='#0b6b45';x.fillRect(T.x,T.y,T.w,T.h);
+  const forats=[0,.5,1].flatMap(px=>[0,1].map(py=>({x:T.x+T.w*px,y:T.y+T.h*py})));
+  forats.forEach(f=>cercle(f.x,f.y,R*1.7,'#000'));
+  for(let pas=0;pas<4;pas++){
+    for(const o of b){
+      o.x+=o.dx*k/4;o.y+=o.dy*k/4;
+      if(o.x<T.x+R||o.x>T.x+T.w-R){o.x=Math.max(T.x+R,Math.min(T.x+T.w-R,o.x));o.dx*=-.9;}
+      if(o.y<T.y+R||o.y>T.y+T.h-R){o.y=Math.max(T.y+R,Math.min(T.y+T.h-R,o.y));o.dy*=-.9;}
+    }
+    for(let i=0;i<b.length;i++)for(let j=i+1;j<b.length;j++)if(xoc(b[i],b[j],1,1)&&Math.hypot(b[i].dx,b[i].dy)>2)so(1800,900,.04);
+  }
+  for(const o of b){const fr=Math.pow(.985,k);o.dx*=fr;o.dy*=fr;if(Math.hypot(o.dx,o.dy)<.08)o.dx=o.dy=0;}
+  bill.boles=b.filter(o=>{
+    if(!forats.some(f=>Math.hypot(o.x-f.x,o.y-f.y)<R*1.8))return true;
+    so(300,80,.2);if(o!==blanca){punts_++;return false;}
+    o.x=T.x+T.w*.25;o.y=T.y+T.h/2;o.dx=o.dy=0;return true;
+  });
+  for(const p of punters){
+    if(quiet&&p.premut&&Math.hypot(p.x-blanca.x,p.y-blanca.y)<R*4)bill.apunta=p;
+    if(bill.apunta===p){
+      let ux=blanca.x-p.x,uy=blanca.y-p.y;const d=Math.hypot(ux,uy)||1,f=Math.min(26,d/8);ux/=d;uy/=d;
+      if(p.pinca){
+        let toc=null,dt=1e9;for(const o of bill.boles.slice(1)){const ax=o.x-blanca.x,ay=o.y-blanca.y,pr=ax*ux+ay*uy,perp=Math.abs(ax*uy-ay*ux);if(pr>0&&perp<R*2){const d_=pr-Math.sqrt(4*R*R-perp*perp);if(d_<dt){dt=d_;toc=o;}}}
+        if(toc){const gx=blanca.x+ux*dt,gy=blanca.y+uy*dt;x.strokeStyle='#ffc857';x.lineWidth=2;x.beginPath();x.arc(gx,gy,R,0,7);x.moveTo(toc.x,toc.y);x.lineTo(toc.x+(toc.x-gx)*4,toc.y+(toc.y-gy)*4);x.stroke();}
+        x.fillStyle='#04101f';x.fillRect(T.x,T.y-44,160,12);x.fillStyle=f>18?'#ff4d4d':'#7dffb0';x.fillRect(T.x,T.y-44,160*f/26,12);
+        x.strokeStyle='#ffffffaa';x.setLineDash([6,6]);x.lineWidth=2;x.beginPath();x.moveTo(blanca.x,blanca.y);x.lineTo(blanca.x+ux*f*14,blanca.y+uy*f*14);x.stroke();x.setLineDash([]);x.strokeStyle='#d9a066';x.lineWidth=6;x.beginPath();x.moveTo(p.x,p.y);x.lineTo(p.x-ux*160,p.y-uy*160);x.stroke();}
+      else{blanca.dx=ux*f;blanca.dy=uy*f;bill.tirs++;bill.apunta=null;so(900,300,.08);}
+    }
+  }
+  bill.boles.forEach(o=>{cercle(o.x+4,o.y+5,o.r,'#0006');cercle(o.x,o.y,o.r,degradat(o.x,o.y,1,o.r*1.3,[[0,'#fff'],[.35,o.c],[1,'#111']]));if(o.n){cercle(o.x,o.y,o.r*.5,'#fff');text(o.n,o.x,o.y+o.r*.25,Math.round(o.r*.7),'#000');}});
+  boto('Reiniciar',T.x+T.w-120,T.y-60,120,()=>{bill=null;punts_=0;});if(!bill)return;
+  text(bill.boles.length===1?`Taula neta en ${bill.tirs} tirs!`:`Tirs: ${bill.tirs}. Pessigui la bola blanca, estiri enrere i deixi anar.`,W/2,T.y+T.h+40);
+}
+function modeHoquei(k){
+  const T=taula(),R=T.w/22;
+  if(!hoq||hoq.w!==T.w)hoq={w:T.w,jo:0,tu:0,d:{x:T.x+T.w/2,y:T.y+T.h/2,dx:-4,dy:2,r:R*.65},a:{x:T.x+R*2,y:T.y+T.h/2,dx:0,dy:0,r:R},b:{x:T.x+T.w-R*2,y:T.y+T.h/2,dx:0,dy:0,r:R}};
+  const {d,a,b}=hoq,fi=hoq.tu>=7||hoq.jo>=7,limit=(v_,mi,ma_)=>Math.max(mi,Math.min(ma_,v_));
+  const mou=(m,px,py,mi,ma_)=>{const nx=limit(px,mi,ma_),ny=limit(py,T.y+R,T.y+T.h-R);m.dx=(nx-m.x)/k;m.dy=(ny-m.y)/k;m.x=nx;m.y=ny;};
+  const p=punters[0];
+  if(p)mou(a,p.ix,p.iy,T.x+R,T.x+T.w/2-R);else a.dx=a.dy=0;
+  const v_=[3,5,8][nivell]*k,ataca=d.x>T.x+T.w/2;
+  mou(b,b.x+limit((ataca?d.x+R*.3:T.x+T.w-R*2)-b.x,-v_,v_),b.y+limit(d.y-b.y,-v_,v_),T.x+T.w/2+R,T.x+T.w-R);
+  if(!fi)for(let pas=0;pas<4;pas++){
+    d.x+=d.dx*k/4;d.y+=d.dy*k/4;
+    for(const m of [a,b])if(xoc(m,d,8,1))so(700,400,.04);
+    if(d.y<T.y+d.r||d.y>T.y+T.h-d.r){d.y=limit(d.y,T.y+d.r,T.y+T.h-d.r);d.dy*=-1;}
+    if(d.x<T.x+d.r||d.x>T.x+T.w-d.r){
+      if(Math.abs(d.y-T.y-T.h/2)<T.h*.18){const meu=d.x<T.x+T.w/2;meu?hoq.jo++:hoq.tu++;so(200,800,.5);hoq.gol=Date.now();if(!meu)espurna(T.x+T.w,d.y,'#ffc857',60,8);else espurna(T.x,d.y,'#ff4d4d',60,8);Object.assign(d,{x:T.x+T.w/2,y:T.y+T.h/2,dx:meu?-4:4,dy:atzar(-3,3)});break;}
+      d.x=limit(d.x,T.x+d.r,T.x+T.w-d.r);d.dx*=-1;
+    }
+  }
+  const vel=Math.hypot(d.dx,d.dy);if(vel>18){d.dx*=18/vel;d.dy*=18/vel;}
+  x.fillStyle='#e8f6ff';x.fillRect(T.x,T.y,T.w,T.h);x.strokeStyle='#38d9ff';x.lineWidth=5;x.strokeRect(T.x,T.y,T.w,T.h);
+  x.beginPath();x.moveTo(T.x+T.w/2,T.y);x.lineTo(T.x+T.w/2,T.y+T.h);x.stroke();
+  x.fillStyle='#04101f';for(const px of [T.x-5,T.x+T.w-7])x.fillRect(px,T.y+T.h*.32,12,T.h*.36);
+  cercle(a.x,a.y,a.r,'#2b7cff');cercle(b.x,b.y,b.r,'#ff4d4d');(hoq.cua??=[]).push([d.x,d.y]);if(hoq.cua.length>10)hoq.cua.shift();
+  hoq.cua.forEach((q,i)=>cercle(q[0],q[1],d.r*i/12,`rgba(56,217,255,${i/25})`));cercle(d.x,d.y,d.r,'#111');
+  if(Date.now()-hoq.gol<1200)text('GOL!',W/2,T.y+T.h/2,70,'#ff8a3d');
+  boto('Nivell: '+['fàcil','normal','difícil'][nivell],W/2-80,T.y-48,160,()=>nivell=(nivell+1)%3);
+  text(fi?(hoq.tu>=7?'Guanya vostè! ':'Guanya Jarvis. ')+'Pessigui per repetir.':`Vostè ${hoq.tu} - ${hoq.jo} Jarvis`,W/2,T.y+T.h+36,22);
+  if(fi&&punters.some(p=>p.premut))hoq=null;
+}
+
+function ordre(cru,deIA){
+  const o=cru.toLowerCase().replace(/[?!¿¡]/g,' ').replace(/[.,]+(\s|$)/g,'$1').replace(/\s+/g,' ').trim();
+  let m;const te=r=>r.test(o);
+  if(!o)return;
+  if(te(/^(cancel·la|atura|para|treu).*(temporitzador|alarma)/)){temporitzadors=[];desaTemps();return diu('Temporitzadors cancel·lats.');}
+  if(te(/quant (temps )?(queda|falta)/))return diu(temporitzadors.length?'Queden '+temporitzadors.map(q=>rellotge(q-Date.now())).join(' i ')+'.':'No hi ha cap temporitzador.');
+  if(te(/^(fes|fes-me|fer)( una)? foto|^foto$/)){if(!v.videoWidth)return diu('No tinc càmera.');foto=Date.now()+3500;return diu('Somrigui.');}
+  if(te(/com (em veus|estic)|quina cara faig/)){const l=visibles(),q=l.find(q=>q.p?.amo)||l[0];return diu(q?'Per l’expressió, sembla que fa cara '+ANIMS[q.anim]+'.':'No veig cap cara.');}
+  if(te(/moneda|cara o creu/))return diu('Ha sortit '+(Math.random()<.5?'cara.':'creu.'));
+  if(te(/\bdau\b/))return diu('Ha sortit un '+(1+Math.floor(Math.random()*6))+'.');
+  if(te(/bateria/)){if(!navigator.getBattery)return diu('Aquest navegador no em diu la bateria.');navigator.getBattery().then(b=>diu(`Bateria al ${Math.round(b.level*100)} per cent${b.charging?', carregant':''}.`));return;}
+  if(te(/^(atura|para|acaba).*(gravaci|gravar|vídeo)/))return atura();
+  if(te(/^(grava|comença a gravar)/))return grava();
+  if(te(/^(inicia|engega|comença).*cronòmetre|^cronòmetre$/)){crono=Date.now();return diu('Cronòmetre en marxa.');}
+  if(te(/^(atura|para).*cronòmetre/)){if(!crono)return diu('El cronòmetre no està en marxa.');const d=rellotge(Date.now()-crono);crono=0;return diu('Temps: '+d+'.');}
+  if(m=o.match(/^(?:desperta'm|desperta’m|alarma|posa una alarma) a les (\d{1,2})(?:[:h ](\d{2}))?/)){
+    const h=+m[1],mi=+(m[2]||0);if(h>23||mi>59)return diu('Aquesta hora no existeix.');
+    const d=new Date();d.setHours(h,mi,0,0);if(d<=Date.now())d.setDate(d.getDate()+1);
+    temporitzadors.push(+d);desaTemps();return diu(`Alarma a les ${h}:${String(mi).padStart(2,'0')}. Deixi aquesta pàgina oberta.`);
+  }
+  if(te(/visió nocturna/)){filtre='nit';return diu('Visió nocturna.');}
+  if(te(/visió tèrmica/)){filtre='termica';return diu('Visió tèrmica simulada.');}
+  if(te(/visió (de )?plànol|visió raigs/)){filtre='planol';return diu('Visió de plànol.');}
+  if(te(/visió normal/)){filtre='';return diu('Visió normal.');}
+  if(te(/^(vigila|mode guàrdia|activa la vigilància)/)){guardia=true;return diu('Mode guàrdia activat. Avisaré si veig algú desconegut.');}
+  if(te(/^(deixa de vigilar|desactiva (el mode guàrdia|la vigilància))/)){guardia=false;return diu('Mode guàrdia desactivat.');}
+  if(m=o.replace(/,/g,'.').match(/(\d+(?:\.\d+)?) ?(quilòmetres|milles|quilos|lliures|graus) (?:a|en) (milles|quilòmetres|lliures|quilos|fahrenheit)/)){
+    const n=+m[1],f={'quilòmetres milles':n*.621371,'milles quilòmetres':n*1.609344,'quilos lliures':n*2.20462,'lliures quilos':n*.453592,'graus fahrenheit':n*1.8+32}[m[2]+' '+m[3]];
+    if(f!==undefined)return diu(`Són ${f.toFixed(2).replace('.',',')} ${m[3]}.`);
+  }
+  if(te(/mode (bonic|qualitat)/)){qualitat=true;delete x.shadowBlur;return diu('Mode qualitat.');}
+  if(te(/mode ràpid/)){qualitat=false;sensOmbres();return diu('Mode ràpid.');}
+  if(te(/acudit/))return diu(ACUDITS[Math.floor(Math.random()*ACUDITS.length)]);
+  if(m=o.match(/^(?:compte enrere|compta enrere)(?: de)? (\d+)/)){let n=Math.min(20,+m[1]);const pas=()=>{diu(n?String(n):'Zero!');if(n--)setTimeout(pas,1500);};return pas();}
+  if(ordreWeb(o))return;
+  if(ordreMans(o))return;
+  if(m=o.match(/(?:el )?(?:subjecte|número) (\S+) (?:es diu|és) (.+)/))return posaNom(visibles()[numero(m[1])-1],m[2]);
+  if(m=o.match(/(?:em dic|el meu nom és) (.+)/)){const l=visibles();return posaNom(l.find(q=>q.p?.amo)||(l.length===1?l[0]:null),m[1]);}
+  if(m=o.match(/(?:apunta|anota|recorda) (.+)/)){notes.push(m[1]);desa('notes',notes);return diu('Anotat: '+m[1]);}
+  if(te(/esborra.*notes/)){notes=[];desa('notes',notes);return diu('Notes esborrades.');}
+  if(te(/\bnotes\b/))return diu(notes.length?'Les seves notes: '+notes.join('. '):'No hi ha cap nota.');
+  if(te(/oblida.*(cares|tothom|tots)/)){gent=[];cares=[];candidat=0;esperaNom=aprenent=null;desa('gent',gent);return diu('Cares esborrades.');}
+  if(m=o.match(/oblida (?:a |en |la |el |l')?(.+)/)){
+    const p=gent.find(p=>p.nom.toLowerCase()===m[1]);
+    if(!p)return diu('No conec ningú amb aquest nom.');
+    gent=gent.filter(q=>q!==p);cares.forEach(q=>{if(q.p===p)q.p=null;});desa('gent',gent);return diu('He oblidat '+p.nom+'.');
+  }
+  if(te(/qui (sóc|soc|veus|hi ha)|quant(e)?s (cares|persones)|quanta gent/)){
+    if(!rec)return diu('El reconeixement de cares no està disponible.');
+    const l=visibles();
+    return diu(l.length?'Veig '+l.map((q,i)=>q.p?nomVisible(q.p):`el subjecte ${i+1}, desconegut`).join(', ')+'.':'No veig cap cara.');
+  }
+  if(te(/a qui coneixes|quines persones coneixes/))return diu(gent.length?'Conec: '+gent.map(p=>p.nom).join(', ')+'.':'Encara no conec ningú.');
+  if(te(/vulc|prosperitat/))return saluda();
+  if(te(/temporitzador|avisa/)){
+    m=o.match(/(\d+|\p{L}+) (segon|minut|hor)/u);
+    const n=m&&numero(m[1]);
+    if(!n)return diu('Quant de temps? Digui, per exemple: temporitzador de cinc minuts.',true);
+    temporitzadors.push(Date.now()+n*{segon:1e3,minut:6e4,hor:36e5}[m[2]]);desaTemps();
+    return diu(`Temporitzador de ${n} ${m[2]==='hor'?(n>1?'hores':'hora'):m[2]+(n>1?'s':'')} en marxa.`);
+  }
+  if(m=o.replace(/,/g,'.').match(/(\d+(?:\.\d+)?) ?(més|\+|menys|-|per|x|\*|×|dividit per|dividit entre|entre|\/|÷) ?(\d+(?:\.\d+)?)/)){
+    const a=+m[1],b=+m[3],k=m[2];
+    const r=/més|\+/.test(k)?a+b:/menys|-/.test(k)?a-b:/dividit|entre|\/|÷/.test(k)?a/b:a*b;
+    return diu(isFinite(r)?'El resultat és '+String(Math.round(r*1000)/1000).replace('.',','):'No es pot dividir per zero.');
+  }
+  if(te(/quin dia|quina data/))return diu('Avui és '+new Date().toLocaleDateString('ca',{weekday:'long',day:'numeric',month:'long'})+'.');
+  if(te(/quina hora|l'hora|l’hora|^hora$/))return diu('Són les '+new Date().toLocaleTimeString('ca',{hour:'2-digit',minute:'2-digit'})+'.');
+  if(te(/quin temps|temperatura|el temps/))return temps();
+  if(te(/^(calla|silenci)/)){calla();silenci=true;$('resposta').textContent='Veu apagada. Digues «Jarvis, parla».';return;}
+  if(te(/^parla|torna a parlar/)){silenci=false;return diu('Ja torno a parlar.');}
+  if(te(/repeteix/))return diu(darrera||'Encara no he dit res.');
+  if(te(/^(hola|bon dia|bona tarda|bona nit)/)){const q=visibles().find(q=>q.p);return diu(`Hola, ${q?nomVisible(q.p):'senyor'}. En què el puc ajudar?`,true);}
+  if(te(/gràcies/))return diu('A la seva disposició.');
+  if(te(/ajuda|ordres|què pots fer/))return diu('Puc reconèixer cares i posar-los nom, dir l’hora, la data i el temps, la bateria, tirar un dau o una moneda, dir quina cara fa, disparar repulsors, gravar vídeo, canviar la visió, vigilar, posar alarmes, convertir unitats, obrir webs, buscar a Google o YouTube, preguntar a Claude, jugar a la diana, a la serp o a pedra, paper, tisores, explicar acudits, tocar el piano, fer fotos, fer temporitzadors, càlculs i notes, i buscar a la Viquipèdia. També podem moure objectes, pintar, petar bombolles o fer un trencaclosques. Per exemple: qui veus, em dic Pau, o què és un volcà.');
+  if(clau&&!deIA&&/^(què|qui|explica|parla'm)/.test(o))return ia(cru);
+  if(m=o.match(/^(?:què (?:és|son|són)|qui (?:és|era|va ser)|busca|cerca|parla'm (?:de|sobre)|explica'?m?) (.+)/))return cerca(m[1]);
+  if(clau&&!deIA)return ia(cru);
+  diu('No ho he entès. Pot repetir-ho?',true);
+}
+// resposta directa quan s'espera el nom del propietari
+function atendre(t){
+  if(esperaNom&&Date.now()<esperaNom.fins){
+    const n=t.toLowerCase().replace(/[.,!?]/g,'').trim().replace(/^(em dic|soc|sóc|el meu nom és|jo soc|jo sóc) /,'');
+    if(/^(no|cancel·la|deixa-ho)$/.test(n)){esperaNom=null;despert=0;return diu('D’acord.');}
+    if(n.split(' ').length<=3&&!/hora|temps|ajuda|qui|què|quin/.test(n)){
+      despert=0;return posaNom(cares.find(q=>q.p===esperaNom.cara.p)||esperaNom.cara,n);
+    }
+  }
+  esperaNom=null;ordre(t);
+}
+let ultimaOrdre='';
+$('clau').onclick=connectaIA;
+$('f').onsubmit=e=>{e.preventDefault();const t=$('o').value.trim();$('o').value='';if(t){ultimaOrdre=t;atendre(t);}};
+
+/* ---------- escoltar ---------- */
+const NOM=/^.*?\b(?:[jy]ar?v[ie]s|harvis|garvis|xarvis|charvis|yarbis|jarbis|jarbi|servis|llarvis)\b[ ,.]*/i;
+let escolta=null,estatVeu='apagada',bloquejat=false;
+function sentir(alts){
+  const amb=alts.find(a=>NOM.test(a));
+  $('sentit').textContent='He sentit: '+(amb||alts[0]);
+  if(amb){
+    const resta=amb.replace(NOM,'').trim();
+    if(resta){despert=0;atendre(resta);}else diu('Sí?',true);
+  }else if(Date.now()<despert){despert=0;atendre(alts[0]);}
+  else $('sentit').textContent+=' (digues «Jarvis» o prem 🎤)';
+}
+function escoltar(){
+  const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!R){estatVeu='aquest navegador no en té: fes servir Chrome o Edge';return;}
+  if(escolta||bloquejat)return;
+  const r=escolta=new R();r.lang='ca-ES';r.continuous=true;r.interimResults=true;r.maxAlternatives=5;
+  r.onstart=()=>estatVeu='activa';
+  r.onresult=e=>{
+    if(Date.now()<parlant)return; // no s'escolta a si mateix
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const q=e.results[i];
+      if(q.isFinal)sentir([...q].map(a=>a.transcript.trim()));
+      else $('sentit').textContent='… '+q[0].transcript;
+    }
+  };
+  r.onerror=e=>{
+    if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error)){bloquejat=true;estatVeu='sense permís de micròfon';}
+    else if(e.error==='network')estatVeu='sense connexió';
+  };
+  r.onend=()=>{escolta=null;if(!bloquejat)setTimeout(escoltar,estatVeu==='sense connexió'?3000:250);};
+  try{r.start()}catch{escolta=null;}
+}
+// el botó escolta l'ordre següent sense dir «Jarvis»
+$('mic').onclick=()=>{calla();bloquejat=false;escoltar();despert=Date.now()+9000;$('sentit').textContent='T’escolto…';};
+
+/* ---------- salutació vulcana ---------- */
+function esVulca(l){
+  const d=(a,b)=>Math.hypot(l[a].x-l[b].x,l[a].y-l[b].y),m=d(0,9)||1;
+  const estirats=[[8,6],[12,10],[16,14],[20,18]].every(([a,b])=>d(a,0)>d(b,0)*1.1);
+  const obertura=d(12,16);
+  return estirats&&obertura>m*.42&&d(8,12)<obertura*.65&&d(16,20)<obertura*.7;
+}
+let salt=0,desDe=0,fet=false;
+const estels=Array.from({length:160},()=>({a:Math.random()*6.283,r:Math.random(),f:.4+Math.random()}));
+function so(f1,f2,dur){
+  if(!ac||silenci)return;
+  const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.connect(g);g.connect(ac.destination);
+  o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+  g.gain.setValueAtTime(.08,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.start();o.stop(t+dur);
+}
+function saluda(){salt=Date.now();so(300,1200,1.4);diu('Llarga vida i prosperitat.');}
+
+/* ---------- bombolles de menú ---------- */
+function anella(px,py,r,color,t,gir=1){
+  x.save();x.translate(px,py);x.strokeStyle=color;x.fillStyle='#04101f99';x.lineWidth=2.5;x.shadowColor=color;x.shadowBlur=16;
+  x.beginPath();x.arc(0,0,r,0,7);x.fill();x.stroke();
+  for(let i=1;i<4;i++){const a=t/1000*(i%2?1:-1)*i*.6*gir;x.beginPath();x.arc(0,0,r*(1-i*.13),a,a+3.6);x.stroke();}
+  x.restore();
+}
+const menu=[['👤','Cares',0,0,()=>ordre('qui veus')],['🧊','Moure',0,1,()=>obreMode('objectes')],['🎨','Pintar',0,2,()=>obreMode('pintar')],['🫧','Bombolles',0,3,()=>obreMode('bombolles')],
+  ['🧩','Puzzle',1,0,()=>obreMode('puzzle')],['🕒','Hora',1,1,()=>ordre('quina hora és')],['🌤️','Temps',1,2,()=>ordre('quin temps fa')],['❓','Ajuda',1,3,()=>ordre('ajuda')],['✋','Repulsor',0,4,()=>obreMode('repulsor')],['🎹','Piano',1,4,()=>obreMode('piano')],['🎯','Diana',0,5,()=>obreMode('diana')],['⏺️','Gravar',1,5,()=>gravadora?atura():grava()],['🐍','Serp',0,6,()=>obreMode('serp')],['✊','Pedra',1,6,()=>obreMode('ppt')],['🔌','Circuits',0,0,()=>obreMode('circuit')],['🎱','Billar',0,0,()=>obreMode('billar')],['🏒','Hoquei',0,0,()=>obreMode('hoquei')]]
+  .map(([icona,nom,costat,fila,f])=>({icona,nom,costat,fila,f,x:0,y:0,r:40,mogut:false,mans:[]}));
+const tornar={icona:'✕',nom:'Tornar',f:()=>obreMode(null),x:0,y:0,r:34,mans:[]};
+const bombollesMenu=()=>mode?[tornar]:menu;
+menu.forEach((o,i)=>{const n=i>>1;o.costat=i%2;o.col=Math.floor(n/5);o.fila=n%5;});
+function colloca(){
+  const dalt=170,pas=Math.max(60,(terra()-dalt-40)/4),r=Math.max(26,Math.min(48,pas*.36,W*.08));
+  for(const o of menu){
+    if(!o.zoom&&!o.mida)o.r=r;
+    if(!o.mogut){o.x=o.costat?W-r-30-o.col*(2*r+26):r+30+o.col*(2*r+26);o.y=dalt+o.fila*pas;}
+    o.x=Math.max(o.r,Math.min(W-o.r,o.x));o.y=Math.max(o.r,Math.min(terra()-o.r,o.y));
+  }
+  tornar.x=W-60;tornar.y=60;
+}
+// pessic curt: activa. Arrossegar: mou. Dues mans: canvia la mida.
+function gestionaMenu(){
+  colloca();
+  const llista=bombollesMenu();
+  for(const o of [...menu,tornar])o.mans=o.mans.filter(p=>punters.includes(p));
+  for(const p of punters)if(p.premut){
+    const o=llista.find(o=>Math.hypot(o.x-p.x,o.y-p.y)<o.r+14)||llista.find(o=>o.mans.length===1);
+    if(o){o.mans.push(p);p.menu=o;p.ini={x:p.x,y:p.y};p.arrossega=false;so(500,900,.1);}
+  }
+  for(const p of punters){
+    const o=p.menu;if(!o)continue;
+    if(p.ini&&Math.hypot(p.x-p.ini.x,p.y-p.ini.y)>30)p.arrossega=true;
+    if(p.pinca){
+      if(o===tornar)continue;
+      if(o.mans.length>1){
+        const [a,b]=o.mans,d=Math.hypot(a.x-b.x,a.y-b.y)||1;
+        o.zoom??={d,r:o.r};o.r=Math.max(26,Math.min(130,o.zoom.r*d/o.zoom.d));o.mida=o.mogut=true;o.x=(a.x+b.x)/2;o.y=(a.y+b.y)/2;a.arrossega=b.arrossega=true;
+      }else if(p.arrossega){o.x=p.x;o.y=p.y;o.mogut=true;}
+    }else{
+      o.mans=o.mans.filter(q=>q!==p);o.zoom=null;p.menu=null;
+      if(!p.arrossega&&llista.includes(o)){espurna(o.x,o.y,'#ffc857',20,5);o.f();}
+    }
+  }
+}
+function dibuixaMenu(t){
+  bombollesMenu().forEach((o,i)=>{
+    const color=o.mans.length?'#ffc857':'#38d9ff';
+    anella(o.x,o.y,o.r,color,t,i%2?1:-1);
+    x.textAlign='center';x.textBaseline='middle';x.fillStyle='#fff';x.font=`${Math.round(o.r*.7)}px system-ui`;x.fillText(o.icona,o.x,o.y+2);
+    x.font='15px system-ui';x.lineWidth=4;x.strokeStyle='#04101f';x.strokeText(o.nom,o.x,o.y+o.r+14);x.fillText(o.nom,o.x,o.y+o.r+14);x.textBaseline='alphabetic';
+  });
+}
+
+/* ---------- mans: efectes i activitats ---------- */
+let mode=null,punters=[],objectes=[],traços=[],bombolles=[],peces=null,punts_=0,espurnes=[],tinta='#38d9ff',ratoli=null,abansT=0;
+const COLORS=['#38d9ff','#ffc857','#7dffb0','#ff7ac8','#ffffff'];
+const terra=()=>$('baix').getBoundingClientRect().top-8;
+const atzar=(a,b)=>a+Math.random()*(b-a);
+function obreMode(m){
+  mode=m;punts_=0;bombolles=[];drons=[];diana=null;serp=null;ppt=null;circ=bill=hoq=null;punters.forEach(p=>p.te=null);
+  if(m==='objectes'&&!objectes.length)creaObjectes();
+  if(m==='puzzle')creaPuzzle();
+  const text={objectes:'Pessigui un objecte per agafar-lo i llanci’l. Amb les dues mans es fa gran o petit.',pintar:'Pessigui per pintar. El palmell obert esborra.',bombolles:'Toqui les bombolles amb la punta de l’índex.',puzzle:'Pessigui una peça i deixi-la sobre una altra per canviar-les.',circuit:'Laboratori de circuits. Premi els botons per fer proves.',billar:'Billar. Pessigui la bola blanca, estiri enrere i deixi anar.',hoquei:'Hoquei d’aire a set gols. Mogui la maça blava amb l’índex.',serp:'Guiï la serp amb l’índex i mengi les pomes.',ppt:'Ensenyi pedra, paper o tisores quan acabi el compte.',diana:'Toqui les dianes amb l’índex. Té trenta segons.',repulsor:'Obri el palmell sobre un dron per disparar.',piano:'Passi la punta de l’índex per les tecles.'}[m];
+  diu(text||'D’acord.');
+}
+function creaObjectes(){
+  objectes=Array.from({length:7},(_,i)=>({x:W*(.15+.12*i),y:atzar(80,H*.3),r:atzar(32,52)*Math.min(1,W/800+.3),dx:atzar(-2,2),dy:0,c:COLORS[i%4],rodo:i%2===0,a:0,mans:[]}));
+}
+function creaPuzzle(){
+  if(!v.videoWidth){peces=null;return;}
+  const foto=document.createElement('canvas');foto.width=foto.height=600;
+  const m=Math.min(v.videoWidth,v.videoHeight),f=foto.getContext('2d');
+  f.translate(600,0);f.scale(-1,1);f.drawImage(v,(v.videoWidth-m)/2,(v.videoHeight-m)/2,m,m,0,0,600,600);
+  const ordre_=[...Array(9).keys()];
+  do{ordre_.sort(()=>Math.random()-.5);}while(ordre_.every((p,i)=>p===i));
+  peces={foto,ordre:ordre_,fet:false};
+}
+const quadre=()=>{const m=Math.min(W*.9,terra()-90,520);return{m,q:m/3,x:(W-m)/2,y:70+(terra()-70-m)/2};};
+const casella=p=>{const k=quadre(),i=Math.floor((p.x-k.x)/k.q),j=Math.floor((p.y-k.y)/k.q);return i>=0&&i<3&&j>=0&&j<3?j*3+i:null;};
+
+// converteix les mans (i el ratolí) en punters amb pessic, estable entre fotogrames
+function llegeixMans(llista){
+  const noves=llista.map(l=>{
+    const d=(a,b)=>Math.hypot(l[a].x-l[b].x,l[a].y-l[b].y),m=d(0,9)||1;
+    const obert=[[8,6],[12,10],[16,14],[20,18]].every(([a,b])=>d(a,0)>d(b,0)*1.15)&&d(4,8)>m*.7;
+    return{l,x:(l[4].x+l[8].x)/2,y:(l[4].y+l[8].y)/2,ix:l[8].x,iy:l[8].y,px:l[9].x,py:l[9].y,rel:d(4,8)/m,obert:obert&&!esVulca(l),mida:m};
+  });
+  if(ratoli&&!noves.length)noves.push({...ratoli,ix:ratoli.x,iy:ratoli.y,px:ratoli.x,py:ratoli.y,rel:ratoli.baix?0:1,obert:false,mida:60,ratoli:true});
+  const lliures=[...punters];
+  punters=noves.map(n=>{
+    lliures.sort((a,b)=>Math.hypot(a.x-n.x,a.y-n.y)-Math.hypot(b.x-n.x,b.y-n.y));
+    const p=lliures[0]&&Math.hypot(lliures[0].x-n.x,lliures[0].y-n.y)<260?lliures.shift():{x:n.x,y:n.y,vx:0,vy:0,pinca:false,te:null,cua:[]};
+    const nx=p.x+(n.x-p.x)*.6,ny=p.y+(n.y-p.y)*.6;
+    p.vx=p.vx*.5+(nx-p.x)*.5;p.vy=p.vy*.5+(ny-p.y)*.5;
+    const abans=p.pinca;
+    Object.assign(p,n,{x:nx,y:ny,pinca:n.rel<(abans?.55:.32)});
+    p.premut=p.pinca&&!abans;p.deixat=!p.pinca&&abans;
+    return p;
+  });
+  // una mà que desapareix deixa anar el que tenia
+  objectes.forEach(o=>o.mans=o.mans.filter(p=>punters.includes(p)&&p.pinca));
+}
+function espurna(px,py,c,n=1,f=1.5){for(let i=0;i<n;i++)espurnes.push({x:px,y:py,dx:atzar(-f,f),dy:atzar(-f,f),v:1,c});}
+
+function movObjectes(k){
+  for(const p of punters)if(p.premut){
+    const o=[...objectes].reverse().find(o=>Math.hypot(o.x-p.x,o.y-p.y)<o.r+20)||(objectes.length===1?null:null);
+    if(o){o.mans.push(p);so(500,900,.1);}
+    else{const g=objectes.find(o=>o.mans.length===1);if(g)g.mans.push(p);} // segona mà: canvia la mida
+  }
+  const terra_=terra();
+  for(const o of objectes){
+    if(o.mans.length>1){
+      const [a,b]=o.mans,d=Math.hypot(a.x-b.x,a.y-b.y)||1;
+      if(!o.zoom)o.zoom={d,r:o.r};
+      o.r=Math.max(22,Math.min(180,o.zoom.r*d/o.zoom.d));o.x=(a.x+b.x)/2;o.y=(a.y+b.y)/2;o.dx=o.dy=0;o.a=Math.atan2(b.y-a.y,b.x-a.x);continue;
+    }
+    o.zoom=null;
+    if(o.mans.length){const p=o.mans[0];o.x=p.x;o.y=p.y;o.dx=Math.max(-30,Math.min(30,p.vx));o.dy=Math.max(-30,Math.min(30,p.vy));continue;}
+    o.dy+=.45*k;o.x+=o.dx*k;o.y+=o.dy*k;o.a+=o.dx/o.r*k;
+    if(o.x<o.r){o.x=o.r;o.dx=Math.abs(o.dx)*.75;}if(o.x>W-o.r){o.x=W-o.r;o.dx=-Math.abs(o.dx)*.75;}
+    if(o.y<o.r){o.y=o.r;o.dy=Math.abs(o.dy)*.75;}
+    if(o.y>terra_-o.r){
+      if(o.dy>6){espurna(o.x,terra_,o.c,8,3);so(160,80,.1);}
+      o.y=terra_-o.r;o.dy=o.dy>2?-o.dy*.55:0;o.dx*=.96;
+    }
+  }
+  // xocs entre objectes (com a cercles)
+  for(let i=0;i<objectes.length;i++)for(let j=i+1;j<objectes.length;j++){
+    const a=objectes[i],b=objectes[j];let ux=b.x-a.x,uy=b.y-a.y;const d=Math.hypot(ux,uy)||1,s=a.r+b.r-d;
+    if(s<=0)continue;ux/=d;uy/=d;
+    const fa=a.mans.length?0:b.mans.length?1:.5,fb=b.mans.length?0:1-fa;
+    a.x-=ux*s*fa;a.y-=uy*s*fa;b.x+=ux*s*fb;b.y+=uy*s*fb;
+    const rel=(a.dx-b.dx)*ux+(a.dy-b.dy)*uy;
+    if(rel>0){const q=rel*.7;a.dx-=q*ux*fa*2;a.dy-=q*uy*fa*2;b.dx+=q*ux*fb*2;b.dy+=q*uy*fb*2;}
+  }
+}
+function movPintar(){
+  for(const p of punters){
+    if(p.menu){p.trac=null;continue;}
+    if(p.premut){p.trac={c:tinta,pts:[[p.x,p.y]]};traços.push(p.trac);}
+    else if(p.pinca&&p.trac){p.trac.pts.push([p.x,p.y]);espurna(p.x,p.y,tinta);}
+    if(!p.pinca)p.trac=null;
+    if(p.obert){
+      const r=p.mida*.9;
+      traços=traços.flatMap(t=>{const trossos=[[]];t.pts.forEach(q=>{if(Math.hypot(q[0]-p.px,q[1]-p.py)<r)trossos.push([]);else trossos.at(-1).push(q);});return trossos.filter(a=>a.length).map(pts=>({c:t.c,pts}));});
+    }
+  }
+}
+function movBombolles(k){
+  if(bombolles.length<7&&Math.random()<.04*k){const r=atzar(28,52);bombolles.push({x:atzar(r,W-r),y:terra()+r,r,v:atzar(1,2.4),f:atzar(0,7),c:COLORS[Math.floor(atzar(0,4))]});}
+  bombolles=bombolles.filter(b=>{
+    b.y-=b.v*k;b.f+=.03*k;b.x+=Math.sin(b.f)*.8;
+    const toc=punters.some(p=>Math.hypot(p.ix-b.x,p.iy-b.y)<b.r+6&&(!p.ratoli||p.pinca));
+    if(toc){punts_++;espurna(b.x,b.y,b.c,18,5);so(600,1300,.09);return false;}
+    return b.y>-b.r;
+  });
+}
+function movPuzzle(){
+  if(!peces)return;
+  for(const p of punters){
+    const i=casella(p);
+    if(p.premut){if(peces.fet){creaPuzzle();return;}p.te=i;if(i!==null)so(500,900,.1);}
+    if(p.deixat&&p.te!==null&&p.te!==undefined){
+      if(i!==null&&i!==p.te){const o=peces.ordre;[o[i],o[p.te]]=[o[p.te],o[i]];punts_++;so(700,500,.1);
+        if(o.every((q,n)=>q===n)){peces.fet=true;diu(`Trencaclosques resolt en ${punts_} moviments.`);const k=quadre();for(let n=0;n<120;n++)espurna(atzar(k.x,k.x+k.m),atzar(k.y,k.y+k.m),COLORS[n%4],1,5);}}
+      p.te=null;
+    }
+  }
+}
+
+const ANIMS={neutral:'neutra',happy:'contenta',sad:'trista',angry:'enfadada',fearful:'espantada',disgusted:'de fàstic',surprised:'sorpresa'};
+const cercle=(px,py,r,omple)=>{x.beginPath();x.arc(px,py,Math.max(0,r),0,7);x.fillStyle=omple;x.fill();};
+function degradat(px,py,r0,r1,parades){const g=x.createRadialGradient(px-r1*.35,py-r1*.4,r0,px,py,r1);parades.forEach(([p,c])=>g.addColorStop(p,c));return g;}
+function esfera(o){
+  const h=Math.max(0,terra()-o.y-o.r),f=1/(1+h/250);
+  x.fillStyle=`rgba(0,0,0,${.45*f})`;x.beginPath();x.ellipse(o.x,terra(),o.r*(.5+f*.6),o.r*.18*f,0,0,7);x.fill();
+  cercle(o.x,o.y,o.r,degradat(o.x,o.y,o.r*.05,o.r*1.3,[[0,'#fff'],[.25,o.c],[1,'#02060c']]));
+  x.save();x.translate(o.x,o.y);x.rotate(o.a);x.strokeStyle='#ffffff55';x.lineWidth=2;x.beginPath();x.ellipse(0,0,o.r*.96,o.r*.3,0,0,7);x.stroke();x.restore();
+  if(o.mans.length){x.strokeStyle='#ffc857';x.lineWidth=2;x.beginPath();x.arc(o.x,o.y,o.r+7,0,7);x.stroke();}
+}
+let drons=[],trets=[];
+function modeRepulsor(k,ara){
+  if(drons.length<4&&Math.random()<.02*k)drons.push({x:atzar(60,W-60),y:atzar(90,terra()*.7),dx:atzar(-2,2),dy:atzar(-1,1),r:28});
+  for(const d of drons){
+    d.x+=d.dx*k;d.y+=d.dy*k;if(d.x<d.r||d.x>W-d.r)d.dx*=-1;if(d.y<80||d.y>terra()-d.r)d.dy*=-1;
+    x.strokeStyle='#9fb4c2';x.lineWidth=5;x.beginPath();x.moveTo(d.x-d.r*1.4,d.y);x.lineTo(d.x+d.r*1.4,d.y);x.stroke();
+    for(const s of [-1,1]){x.fillStyle='#d8f6ff66';x.beginPath();x.ellipse(d.x+s*d.r*1.4,d.y-6,d.r*.7*Math.abs(Math.cos(ara/30))+4,3,0,0,7);x.fill();}
+    cercle(d.x,d.y,d.r*.75,degradat(d.x,d.y,1,d.r,[[0,'#cfe0ea'],[1,'#1b2a36']]));
+    cercle(d.x,d.y,5,'#ff4d4d');
+  }
+  for(const p of punters){
+    if(!(p.ratoli?p.pinca:p.obert)){p.carrega=0;continue;}
+    p.carrega??=0;p.carrega||=ara;const q=Math.min(1,(ara-p.carrega)/600);
+    cercle(p.px,p.py,20+40*q,degradat(p.px,p.py,0,20+40*q,[[0,'#fff'],[.4,'#8fe9ffaa'],[1,'#38d9ff00']]));
+    if(q<1)continue;
+    p.carrega=ara;so(900,90,.35);trets.push({x:p.px,y:p.py,v:1});
+    drons=drons.filter(d=>{if(Math.hypot(d.x-p.px,d.y-p.py)>110)return true;punts_++;espurna(d.x,d.y,'#ffc857',30,7);espurna(d.x,d.y,'#ff6b3d',20,4);so(200,40,.4);return false;});
+  }
+  trets=trets.filter(o=>{o.v-=.06*k;if(o.v<=0)return false;x.strokeStyle=`rgba(190,240,255,${o.v})`;x.lineWidth=14*o.v;x.beginPath();x.arc(o.x,o.y,(1-o.v)*200,0,7);x.stroke();return true;});
+}
+const NOTES_=['Do','Re','Mi','Fa','Sol','La','Si','Do'],FREQ=[261.6,293.7,329.6,349.2,392,440,493.9,523.3];
+function toca(f){
+  if(!ac)return;const t=ac.currentTime;
+  [[1,.15],[2,.05],[3,.02]].forEach(([h,vol])=>{const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=f*h;o.connect(g);g.connect(ac.destination);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+1.2/h);o.start(t);o.stop(t+1.2);});
+}
+function modePiano(){
+  const w=Math.min(W*.94,720)/8,x0=(W-w*8)/2,h=Math.min(200,terra()*.35),y=terra()-h-20,actives=new Set();
+  for(const p of punters){
+    const i=p.iy>y&&p.iy<y+h&&(!p.ratoli||p.pinca)?Math.floor((p.ix-x0)/w):-1,ok=i>=0&&i<8;
+    if(ok){actives.add(i);if(p.tecla!==i)toca(FREQ[i]);}p.tecla=ok?i:null;
+  }
+  NOTES_.forEach((n,i)=>{const g=x.createLinearGradient(0,y,0,y+h),on=actives.has(i);g.addColorStop(0,on?'#ffc857':'#cfd8df');g.addColorStop(1,on?'#ffe3a1':'#ffffff');x.fillStyle=g;x.fillRect(x0+i*w+2,y+(on?5:0),w-4,h);x.fillStyle='#04101f';x.textAlign='center';x.font='16px system-ui';x.fillText(n,x0+i*w+w/2,y+h-14);});
+}
+let bateria=null;navigator.getBattery?.().then(b=>bateria=b);
+function hud(t){
+  const g=x.createRadialGradient(W/2,H/2,Math.min(W,H)*.35,W/2,H/2,Math.hypot(W,H)/2);g.addColorStop(0,'#0000');g.addColorStop(1,'#021025cc');x.fillStyle=g;x.fillRect(0,0,W,H);
+  if(mode||W<600)return;
+  const cx=W/2,cy=66;x.strokeStyle='#38d9ffcc';
+  [[44,3,1],[36,8,-.6],[26,1,2]].forEach(([r,l,v])=>{x.lineWidth=l;x.setLineDash([r*.5,r*.18]);x.lineDashOffset=t/40*v;x.beginPath();x.arc(cx,cy,r,0,7);x.stroke();});x.setLineDash([]);
+  x.fillStyle='#fff';x.textAlign='center';x.font='15px system-ui';x.fillText(new Date().toLocaleTimeString('ca',{hour:'2-digit',minute:'2-digit'}),cx,cy+5);
+  if(bateria)x.fillText(`Bateria ${Math.round(bateria.level*100)} %`,cx,cy+64);
+}
+
+function activitats(llista,t){
+  const k=Math.min(3,(t-abansT)/16.7||1);abansT=t;
+  llegeixMans(llista);
+  gestionaMenu();
+  for(const p of punters)if(p.menu){p.premut=false;p.deixat=false;}
+  if(mode==='objectes'){
+    movObjectes(k);
+    objectes.forEach(esfera);
+  }else if(mode==='pintar'){
+    movPintar();
+    x.lineCap=x.lineJoin='round';
+    for(const tr of traços){
+      x.strokeStyle=tr.c;x.shadowColor=tr.c;x.shadowBlur=14;x.lineWidth=7;x.beginPath();
+      tr.pts.forEach((q,i)=>i?x.lineTo(...q):x.moveTo(...q));if(tr.pts.length===1)x.lineTo(tr.pts[0][0]+.1,tr.pts[0][1]);x.stroke();
+    }
+    x.shadowBlur=0;
+    punters.forEach(p=>{if(p.obert){x.strokeStyle='#fff';x.lineWidth=2;x.setLineDash([6,6]);x.beginPath();x.arc(p.px,p.py,p.mida*.9,0,7);x.stroke();x.setLineDash([]);}});
+  }else if(mode==='bombolles'){
+    movBombolles(k);
+    for(const b of bombolles){
+      cercle(b.x,b.y,b.r,degradat(b.x,b.y,b.r*.6,b.r*1.45,[[0,'#ffffff08'],[.55,b.c+'55'],[.7,'#ffffffaa'],[1,'#ffffff11']]));
+      x.fillStyle='#ffffffaa';x.beginPath();x.arc(b.x-b.r*.35,b.y-b.r*.35,b.r*.18,0,7);x.fill();
+    }
+  }else if(mode==='repulsor'){
+    modeRepulsor(k,Date.now());
+  }else if(mode==='circuit'){
+    modeCircuit(t);
+  }else if(mode==='billar'){
+    modeBillar(k);
+  }else if(mode==='hoquei'){
+    modeHoquei(k);
+  }else if(mode==='serp'){
+    modeSerp(k);
+  }else if(mode==='ppt'){
+    modePPT(Date.now());
+  }else if(mode==='diana'){
+    modeDiana(Date.now());
+  }else if(mode==='piano'){
+    modePiano();
+  }else if(mode==='puzzle'){
+    movPuzzle();
+    if(peces){
+      const {q,x:bx,y:by,m}=quadre(),dibuixa=(n,px,py)=>x.drawImage(peces.foto,(n%3)*200,Math.floor(n/3)*200,200,200,px,py,q,q);
+      x.fillStyle='#04101fcc';x.fillRect(bx-8,by-8,m+16,m+16);
+      const agafades=punters.filter(p=>p.pinca&&p.te!==null&&p.te!==undefined);
+      peces.ordre.forEach((n,i)=>{const px=bx+(i%3)*q,py=by+Math.floor(i/3)*q;if(agafades.some(p=>p.te===i))return;dibuixa(n,px,py);if(!peces.fet){x.strokeStyle='#04101f';x.lineWidth=3;x.strokeRect(px,py,q,q);}});
+      agafades.forEach(p=>{x.shadowColor='#ffc857';x.shadowBlur=25;dibuixa(peces.ordre[p.te],p.x-q/2,p.y-q/2);x.shadowBlur=0;x.strokeStyle='#ffc857';x.lineWidth=3;x.strokeRect(p.x-q/2,p.y-q/2,q,q);});
+    }else{x.fillStyle='#d8f6ff';x.textAlign='center';x.font='18px system-ui';x.fillText('El trencaclosques necessita la càmera.',W/2,H/2);}
+  }
+  if(['bombolles','puzzle','repulsor','diana','serp'].includes(mode)){x.fillStyle='#fff';x.textAlign='center';x.font='22px system-ui';x.fillText(({puzzle:'Moviments: ',bombolles:'Bombolles: ',repulsor:'Drons: ',diana:'Punts: ',serp:'Pomes: '})[mode]+punts_,W/2,54);}
+  dibuixaMenu(t);
+  // mans lluminoses amb estela als dits
+  for(const p of punters){
+    const color=mode==='pintar'?tinta:p.pinca?'#ffc857':'#38d9ff';
+    if(p.ratoli)continue;
+    x.strokeStyle=color;x.shadowColor=color;x.shadowBlur=12;x.lineWidth=2;
+    [[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]].forEach(d=>{x.beginPath();d.forEach((j,n)=>n?x.lineTo(p.l[j].x,p.l[j].y):x.moveTo(p.l[j].x,p.l[j].y));x.stroke();});
+    x.fillStyle=color;[4,8,12,16,20].forEach(j=>{x.beginPath();x.arc(p.l[j].x,p.l[j].y,6,0,7);x.fill();});
+    x.shadowBlur=0;
+    if(p.premut)espurna(p.x,p.y,color,14,4);
+    if(Math.hypot(p.vx,p.vy)>5)[4,8,12,16,20].forEach(j=>espurna(p.l[j].x,p.l[j].y,COLORS[j%4]));
+  }
+  if(espurnes.length>500)espurnes.splice(0,espurnes.length-500);
+  espurnes=espurnes.filter(e=>{e.x+=e.dx*k;e.y+=e.dy*k;e.v-=.03*k;if(e.v<=0)return false;x.globalAlpha=e.v;x.fillStyle=e.c;x.beginPath();x.arc(e.x,e.y,2+e.v*2.5,0,7);x.fill();x.globalAlpha=1;return true;});
+}
+c.addEventListener('pointermove',e=>{if(ratoli){ratoli.x=e.clientX;ratoli.y=e.clientY;}});
+addEventListener('keydown',e=>{
+  if($('inici'))return;
+  if(e.key==='Escape'){if(mode)obreMode(null);else calla();return;}
+  if(e.target===$('o')){if(e.key==='ArrowUp'&&ultimaOrdre){e.preventDefault();$('o').value=ultimaOrdre;}return;}
+  if(e.key==='f')document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();
+});
+c.addEventListener('pointercancel',()=>{if(ratoli)ratoli.baix=false;});
+c.addEventListener('pointerup',()=>{if(ratoli)ratoli.baix=false;});
+function ordreMans(o){
+  if(/^(apunta|anota|recorda|què|qui|busca|cerca|parla'm|explica|oblida|em dic)(?![a-zà-ú])/.test(o))return false;
+  if(/objectes|moure|cubs|pilotes/.test(o))obreMode('objectes');
+  else if(/pint|dibuix/.test(o))obreMode('pintar');
+  else if(/bombolle/.test(o))obreMode('bombolles');
+  else if(/repulsor|drons?\b/.test(o))obreMode('repulsor');
+  else if(/piano|música/.test(o))obreMode('piano');
+  else if(/diana|reflexos/.test(o))obreMode('diana');
+  else if(/circuit|electri|elèctri/.test(o))obreMode('circuit');
+  else if(/billar/.test(o))obreMode('billar');
+  else if(/hoquei|hockey|air hockey/.test(o))obreMode('hoquei');
+  else if(/\bserp/.test(o))obreMode('serp');
+  else if(/pedra|tisor/.test(o))obreMode('ppt');
+  else if(/trencaclosques|puzle|puzzle/.test(o))obreMode('puzzle');
+  else if(mode&&/tanca|surt|sortir|prou|atura/.test(o))obreMode(null);
+  else if(/neteja|esborra (el dibuix|tot)/.test(o)){traços=[];diu('Net.');}
+  else if(mode==='pintar'&&/(blau|groc|verd|rosa|blanc)/.test(o)){tinta=COLORS[['blau','groc','verd','rosa','blanc'].indexOf(o.match(/blau|groc|verd|rosa|blanc/)[0])];diu('Color canviat.');}
+  else return false;
+  return true;
+}
+
+
+/* ---------- arrencada ---------- */
+$('b').onclick=async()=>{
+  const estat=$('estat');$('b').disabled=true;ac=new AudioContext();
+  escoltar();
+  try{
+    estat.textContent='Encenent la càmera…';
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:960,height:540}});
+    await v.play();
+  }catch(e){console.warn('càmera',e);}
+  $('inici').remove();buclCares();$('sentit').textContent='Carregant cares i mans…';
+  const cares_=carregaCares().then(f=>rec=f).catch(e=>console.warn('cares',e));
+  try{
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const {FilesetResolver,HandLandmarker}=await import(base+'/vision_bundle.mjs');
+    const fs=await FilesetResolver.forVisionTasks(base+'/wasm');
+    const crea=delegate=>HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate},runningMode:'VIDEO',numHands:2});
+    ma=await crea('GPU').catch(()=>crea('CPU'));
+  }catch(e){console.warn('mans',e);}
+  if(!veu)carregaVeu().then(m=>tts=m).catch(e=>console.warn('veu',e));
+  await cares_;$('sentit').textContent='';
+  [0,180,360].forEach((d,i)=>setTimeout(()=>so(200*(i+1),600*(i+1),.25),d));
+  const desperta=()=>navigator.wakeLock?.request('screen').catch(()=>{});desperta();document.addEventListener('visibilitychange',()=>{if(!document.hidden)desperta();});
+  diu(!v.videoWidth?'No tinc càmera. Pot parlar-me o escriure.':!rec?'El reconeixement de cares no s’ha pogut carregar.':'Sistema en línia.');
+};
+async function buclCares(){if(!document.hidden)await reconeix();setTimeout(buclCares,mode?1500:300);}
+
+/* ---------- pantalla ---------- */
+// vídeo en mirall que omple la pantalla sense deformar-se
+function marc(){const s=Math.max(W/v.videoWidth,H/v.videoHeight);return{s,ox:(W-v.videoWidth*s)/2,oy:(H-v.videoHeight*s)/2};}
+const punt=(px,py)=>{const {s,ox,oy}=marc();return[W-(ox+px*s),oy+py*s];};
+function caixa(q){const {s}=marc(),[dreta,y]=punt(q.bx,q.by);return{x:dreta-q.bw*s,y,w:q.bw*s,h:q.bh*s};}
+c.addEventListener('pointerdown',e=>{
+  if(mode||menu.some(o=>Math.hypot(o.x-e.clientX,o.y-e.clientY)<o.r+14)){ratoli={x:e.clientX,y:e.clientY,baix:true};return;}
+  ratoli=null;
+  if(!v.videoWidth)return;
+  const q=visibles().find(q=>{const k=caixa(q);return e.clientX>=k.x&&e.clientX<=k.x+k.w&&e.clientY>=k.y&&e.clientY<=k.y+k.h;});
+  if(!q)return;
+  const nom=prompt('Quin nom té aquesta persona?',q.p&&q.p.nom!=='Amo'?q.p.nom:'');
+  if(nom?.trim())posaNom(cares.find(a=>a===q||(q.p&&a.p===q.p))||q,nom);
+});
+let estatsAra='';
+function bucle(t){
+  requestAnimationFrame(bucle);
+  const ara=Date.now();
+  x.fillStyle='#04101f';x.fillRect(0,0,W,H);
+  $('mic').classList.toggle('on',ara<despert);
+  if(v.videoWidth){
+    const {s,ox,oy}=marc();
+    x.save();x.translate(W,0);x.scale(-1,1);x.filter=FILTRES[filtre]||'none';x.drawImage(v,ox,oy,v.videoWidth*s,v.videoHeight*s);x.restore();
+    if(ma&&v.currentTime!==ultimFrame&&t-ultimaMa>32){ultimaMa=t;ultimFrame=v.currentTime;mans=ma.detectForVideo(v,t).landmarks;}
+    hud(t);
+    if(!mode)visibles().forEach((q,i)=>{
+      const k=caixa(q),nom=q.p?q.p.nom+(q.p.amo?' · propietari':''):`Subjecte ${i+1} · toca per posar nom`;
+      x.strokeStyle=q.p?.amo?'#ffc857':'#38d9ff';x.lineWidth=3;x.shadowColor=x.strokeStyle;x.shadowBlur=10;
+      const e=k.w*.22;x.beginPath();
+      for(const [px,py,sx,sy] of [[k.x,k.y,1,1],[k.x+k.w,k.y,-1,1],[k.x,k.y+k.h,1,-1],[k.x+k.w,k.y+k.h,-1,-1]]){x.moveTo(px+sx*e,py);x.lineTo(px,py);x.lineTo(px,py+sy*e);}
+      x.stroke();x.shadowBlur=0;
+      x.lineWidth=1.5;x.setLineDash([14,10]);x.lineDashOffset=t/30;x.beginPath();x.arc(k.x+k.w/2,k.y+k.h/2,Math.max(k.w,k.h)*.68,0,7);x.stroke();x.setLineDash([]);
+      const ly=k.y+(t/8)%k.h;x.globalAlpha=.4;x.fillStyle=x.strokeStyle;x.fillRect(k.x,ly,k.w,2);x.globalAlpha=1;
+      x.fillStyle='#d8f6ff';x.font='14px system-ui';x.textAlign='left';x.fillText(`Aprox. ${(.13*v.videoWidth/q.bw).toFixed(1)} m, cara ${ANIMS[q.anim]}`,k.x,k.y+k.h+20);
+      x.font='16px system-ui';const w=x.measureText(nom).width+14,ty=Math.max(0,k.y-26);
+      x.fillStyle=x.strokeStyle;x.fillRect(k.x,ty,w,24);x.fillStyle='#04101f';x.textAlign='left';x.fillText(nom,k.x+7,ty+17);
+    });
+  }
+  // salutació vulcana: cal mantenir el gest mig segon
+  const punts=mans.map(l=>l.map(p=>{const [px,py]=punt(p.x*v.videoWidth,p.y*v.videoHeight);return{x:px,y:py};}));
+  const vulcans=punts.filter(esVulca);
+  if(!vulcans.length){desDe=0;fet=false;}
+  else if(!desDe)desDe=ara;
+  else if(!fet&&ara-desDe>500){fet=true;saluda();}
+  activitats(punts,t);
+  const victoria=!mode&&punts.some(l=>{const d=(a,b)=>Math.hypot(l[a].x-l[b].x,l[a].y-l[b].y),obre=(a,b)=>d(a,0)>d(b,0)*1.15;return obre(8,6)&&obre(12,10)&&!obre(16,14)&&!obre(20,18)&&d(8,12)>d(0,9)*.4;});
+  if(!victoria){vGest=0;vFet=false;}else if(!vGest)vGest=ara;else if(!vFet&&ara-vGest>900){vFet=true;if(!foto&&v.videoWidth){foto=ara+3500;diu('Foto en tres segons.');}}
+  if(ara-salt<3500){
+    const k=(ara-salt)/3500,R=Math.hypot(W,H)/2;x.lineWidth=2;
+    estels.forEach(e=>{const r=((e.r+k*e.f*2.5)%1)*R,cua=10+k*90*e.f;x.strokeStyle=`rgba(220,240,255,${(1-k)*Math.min(1,r/R*3)})`;x.beginPath();x.moveTo(W/2+Math.cos(e.a)*r,H/2+Math.sin(e.a)*r);x.lineTo(W/2+Math.cos(e.a)*(r+cua),H/2+Math.sin(e.a)*(r+cua));x.stroke();});
+  }
+  if(foto){
+    if(ara>=foto){foto=0;so(1500,300,.15);c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`taller-stark-${Date.now()}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);});}
+    else{x.fillStyle='#fff';x.textAlign='center';x.font='96px system-ui';x.fillText(Math.min(3,Math.ceil((foto-ara)/1000)),W/2,H/2);}
+  }
+  vulcans.forEach(l=>{x.strokeStyle='#7dffb0';x.lineWidth=4;x.beginPath();x.arc(l[9].x,l[9].y,90,t/300,t/300+4.5);x.stroke();});
+  quadres++;if(t-marcaFps>1000){fps=quadres;quadres=0;marcaFps=t;}
+  const linies=['Fluïdesa: '+fps+' fps','Micròfon: '+estatVeu,'Cares: '+(rec?visibles().length:'no disponible'),'Veu: '+(silenci?'apagada':veu?'catalana del navegador':tts?'sintètica':'no disponible')]
+    .concat(clau?['IA: activada']:['IA: prem 🧠'],crono?[`Cronòmetre: ${rellotge(ara-crono)}`]:[],gravadora?['● Gravant']:[],guardia?['Mode guàrdia']:[],temporitzadors.map(q=>`Temporitzador: ${rellotge(q-ara)}`)).join('\n');
+  if(linies!==estatsAra){estatsAra=linies;$('estats').innerText=linies;}
+}
+requestAnimationFrame(bucle);
+</script>
+</body>
+</html>
